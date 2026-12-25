@@ -9,6 +9,8 @@ import { GenreSeed } from '../models.js';
 const BASE_URL = 'https://ws.audioscrobbler.com/2.0/';
 const NOT_FOUND = 6;
 const RATE_LIMITED = 29;
+/** Since December 2026, for every call this app makes. */
+const NEEDS_PRO = 33;
 const CACHE_TTL_MS = 7 * DAY_MS;
 /** Last.fm's most used tags read for genre suggestions, in one call (1,000 is as many as it sends at once). */
 const TOP_TAGS = 1000;
@@ -222,6 +224,14 @@ export class LastfmApiService {
       if (body.error === RATE_LIMITED && attempt < 2) {
         this.#queue.pauseFor(RATE_LIMIT_PAUSE_MS);
         return this.#call<T>(method, params, attempt + 1);
+      }
+      if (body.error === NEEDS_PRO) {
+        throw new UpstreamError(
+          'Last.fm',
+          response.status,
+          'Last.fm only answers API keys whose owner has Last.fm Pro. Subscribe with the account that owns ' +
+            'LASTFM_API_KEY at https://www.last.fm/pro, and the same key works again.',
+        );
       }
       throw new UpstreamError('Last.fm', response.status, `Last.fm error ${body.error}: ${body.message ?? method}`);
     }
