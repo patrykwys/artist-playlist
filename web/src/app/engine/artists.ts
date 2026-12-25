@@ -14,15 +14,31 @@ export function initialsOf(name: string): string {
   return letters.toUpperCase();
 }
 
-/** Same as the API's artistKey (engine/scoring.ts): how one artist is recognised across sources. */
+const PLAIN_LETTERS: Record<string, string> = {
+  ł: 'l',
+  ø: 'o',
+  đ: 'd',
+  ð: 'd',
+  þ: 'th',
+  ß: 'ss',
+  æ: 'ae',
+  œ: 'oe',
+  ı: 'i',
+};
+
+/** Same as the API's artistKey (engine/scoring.ts and text.ts): how one artist is recognised across sources. */
 export function artistKey(name: string): string {
-  return name
+  const plain = name
     .toLowerCase()
     .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9$]+/g, ' ')
-    .trim();
+    .replace(/[\u0300-\u036f\ufe0f]/g, '')
+    .replace(/\p{L}/gu, (letter) => PLAIN_LETTERS[letter] ?? letter)
+    .normalize('NFC');
+  const spelledOut = plain.replace(/&/g, ' and ');
+  const latin = spelledOut.replace(/[^a-z0-9$]+/g, ' ').trim();
+  return /[a-z]/.test(latin)
+    ? latin
+    : spelledOut.replace(/[^\p{L}\p{M}\p{N}$]+/gu, ' ').trim() || plain.trim();
 }
 
 /** 'yes' for the followed artist's cards, 'no' for every other card while one is followed. */
