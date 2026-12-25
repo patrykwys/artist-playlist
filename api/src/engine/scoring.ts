@@ -1,12 +1,8 @@
+import { withoutAccents, wordsOf } from './text.js';
+
 /** Lowercased, accent-free artist name used to merge the same artist across sources. */
 export function artistKey(name: string): string {
-  return name
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9$]+/g, ' ')
-    .trim();
+  return wordsOf(withoutAccents(name));
 }
 
 /** The `perSeed` best-scored artists of each seed: the only candidates worth spending tag lookups on. */

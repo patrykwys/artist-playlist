@@ -1,4 +1,5 @@
 import { weightedShuffle } from './random.js';
+import { withoutAccents, wordsOf } from './text.js';
 
 export interface SpotifyTrackHit {
   uri: string;
@@ -20,16 +21,12 @@ const VERSION_WORDS = 'remaster(?:ed)?|mono|stereo|radio edit|single version|alb
 
 /** Lowercase, no accents or punctuation, without "(feat. …)" and remaster/version suffixes. */
 export function normalizeName(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[([](?:feat|ft|with)\.?\s[^)\]]*[)\]]/g, ' ')
-    .replace(new RegExp(`[([][^)\\]]*\\b(?:${VERSION_WORDS})\\b[^)\\]]*[)\\]]`, 'g'), ' ')
-    .replace(new RegExp(`\\s-\\s.*\\b(?:${VERSION_WORDS})\\b.*$`), ' ')
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9$]+/g, ' ')
-    .trim();
+  return wordsOf(
+    withoutAccents(value)
+      .replace(/[([](?:feat|ft|with)\.?\s[^)\]]*[)\]]/g, ' ')
+      .replace(new RegExp(`[([][^)\\]]*\\b(?:${VERSION_WORDS})\\b[^)\\]]*[)\\]]`, 'g'), ' ')
+      .replace(new RegExp(`\\s-\\s.*\\b(?:${VERSION_WORDS})\\b.*$`), ' '),
+  );
 }
 
 /** A hit counts only when the artist and the title both match after normalising. */
