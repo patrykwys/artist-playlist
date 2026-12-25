@@ -92,6 +92,11 @@ export class EvaluationService implements OnModuleInit {
   async #run(session: Session, runId: string, settings: StartEvaluationDto): Promise<void> {
     const startedAt = Date.now();
     const { playlists, planned } = await this.#plan(session, settings);
+    if (planned.length === 0) {
+      // Finishing would show scores of zero, as if the formulas had been tested and found nothing.
+      const reasons = new Set(playlists.flatMap(({ skipped }) => skipped ?? []));
+      throw new Error(`None of these playlists can be tested. ${[...reasons].join('. ')}.`);
+    }
     this.runs.updateProgress(runId, 0, planned.length);
 
     // The slow part: every fold's candidates come from Last.fm (cached for a week after the first run).
