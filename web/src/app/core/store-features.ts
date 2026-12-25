@@ -1,15 +1,15 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { computed } from '@angular/core';
 import { patchState, signalStoreFeature, withComputed, withMethods, withState } from '@ngrx/signals';
-import { MonoTypeOperatorFunction, tap } from 'rxjs';
 import { ApiError } from './models';
 
 export function withLoading() {
   return signalStoreFeature(
     withState({ isLoading: false }),
     withMethods((store) => ({
-      _startLoadingTap<T>(): MonoTypeOperatorFunction<T> {
-        return tap<T>(() => patchState(store, { isLoading: true }));
+      /** With switchMap, call it inside: the request being replaced ends with `_stopLoading` just before. */
+      _startLoading(): void {
+        patchState(store, { isLoading: true });
       },
       _stopLoading(): void {
         patchState(store, { isLoading: false });

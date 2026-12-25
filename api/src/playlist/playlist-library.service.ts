@@ -14,6 +14,8 @@ import { PlaylistRepository, PlaylistRow, PlaylistTrackReasonRow, PlaylistTrackR
 @Injectable()
 export class PlaylistLibraryService {
   private readonly logger = new Logger(PlaylistLibraryService.name);
+  /** The latest sync by user id, for the next one to wait for. */
+  readonly #syncs = new Map<string, Promise<void>>();
 
   constructor(
     private readonly playlists: PlaylistRepository,
@@ -53,26 +55,49 @@ export class PlaylistLibraryService {
   }
 
   /**
-   * Imports app-made playlists from Spotify and updates changed ones. A playlist whose snapshot id
-   * hasn't changed keeps its stored tracks, so a sync with nothing new costs one or two Spotify calls.
+   * Imports app-made playlists from Spotify and updates changed ones. One sync at a time per user: of two at once,
+   * the one that asked Spotify first could save last and bring back a playlist you deleted in between.
    */
   async sync(session: Session): Promise<void> {
+    const previous = this.#syncs.get(session.userId) ?? Promise.resolve();
+    // Whoever started the previous one hears about its failure.
+    const current = previous.catch(() => undefined).then(() => this.#syncNow(session));
+    this.#syncs.set(session.userId, current);
+    try {
+      await current;
+    } finally {
+      if (this.#syncs.get(session.userId) === current) {
+        this.#syncs.delete(session.userId);
+      }
+    }
+  }
+
+  /**
+   * A playlist whose snapshot id hasn't changed keeps its stored tracks, so a sync with nothing new costs one or
+   * two Spotify calls. A playlist the generator stores meanwhile is left alone: Spotify may have answered before
+   * the playlist, or all of its songs, were there.
+   */
+  async #syncNow(session: Session): Promise<void> {
+    const known = this.#storedRows(session.userId);
     const { playlists: library, complete } = await this.spotify.myPlaylists(session);
-    const known = new Map(this.playlists.findByUser(session.userId).map((row) => [row.id, row]));
     const mine = library.filter(
       (playlist) => playlist.ownerId === session.userId && (known.has(playlist.id) || isMadeByApp(playlist.description)),
     );
 
     let fetched = 0;
-    await Promise.all(
+    const updates = await Promise.allSettled(
       mine.map(async (playlist) => {
         const row = known.get(playlist.id);
         if (row && row.snapshot_id === playlist.snapshotId) {
           this.playlists.updateListing(playlist.id, playlist.name, playlist.url, playlist.imageUrl);
           return;
         }
-        fetched++;
         const entries = await this.spotify.playlistItems(session, playlist.id);
+        const isStoredMeanwhile = this.#storedRows(session.userId).get(playlist.id)?.snapshot_id !== row?.snapshot_id;
+        if (isStoredMeanwhile) {
+          return;
+        }
+        fetched++;
         const parsed = parseDescription(playlist.description);
         this.playlists.save(
           {
@@ -93,9 +118,17 @@ export class PlaylistLibraryService {
         );
       }),
     );
+    // Thrown only now that all have settled, so a sync that fails saves nothing more once the next one runs.
+    const failed = updates.find((update) => update.status === 'rejected');
+    if (failed) {
+      throw failed.reason;
+    }
 
-    // Only trust "missing" when Spotify returned the whole library.
-    const removed = complete ? this.playlists.deleteAllExcept(session.userId, mine.map((playlist) => playlist.id)) : 0;
+    // Only trust "missing" when Spotify returned the whole library, and only for what was stored before asking it.
+    const storedMeanwhile = [...this.#storedRows(session.userId).keys()].filter((id) => !known.has(id));
+    const removed = complete
+      ? this.playlists.deleteAllExcept(session.userId, [...mine.map((playlist) => playlist.id), ...storedMeanwhile])
+      : 0;
     this.users.markPlaylistsSynced(session.userId, new Date().toISOString());
     this.logger.log(`Synced ${mine.length} playlists: ${fetched} updated from Spotify, ${removed} removed`);
   }
@@ -119,6 +152,10 @@ export class PlaylistLibraryService {
         track.why ? [{ playlist_id: playlist.id, uri: track.uri, reason: JSON.stringify(track.why) }] : [],
       ),
     );
+  }
+
+  #storedRows(userId: string): Map<string, PlaylistRow> {
+    return new Map(this.playlists.findByUser(userId).map((row) => [row.id, row]));
   }
 }
 

@@ -9,6 +9,7 @@ const TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const PROFILE_URL = 'https://api.spotify.com/v1/me';
 const SCOPES = ['playlist-modify-private', 'playlist-modify-public', 'playlist-read-private'];
 const REFRESH_MARGIN_MS = 60_000;
+const LOGIN_EXPIRED = 'Your Spotify login has expired. Log in again.';
 
 interface TokenResponse {
   access_token: string;
@@ -62,7 +63,7 @@ export class SpotifyAuthService {
 
   /** Returns a usable access token, refreshing (and saving) it first when it is about to expire. */
   async accessToken(session: Session): Promise<string> {
-    if (session.expiresAt - REFRESH_MARGIN_MS > Date.now()) {
+    if (isFresh(session)) {
       return session.accessToken;
     }
 
@@ -78,28 +79,40 @@ export class SpotifyAuthService {
     return session.accessToken;
   }
 
+  /**
+   * Starts from the stored tokens, not from `session`: another request may have refreshed them since it was read,
+   * and Spotify can refuse a refresh token it has replaced, which would look like an expired login.
+   */
   async #refresh(session: Session): Promise<SpotifyTokens> {
+    const stored = this.sessions.findByIdHash(session.idHash);
+    if (!stored) {
+      throw new UnauthorizedException(LOGIN_EXPIRED);
+    }
+    if (isFresh(stored)) {
+      return stored;
+    }
+
     this.logger.log('Refreshing Spotify access token');
     let response: TokenResponse;
     try {
       response = await this.#requestToken(
-        new URLSearchParams({ grant_type: 'refresh_token', refresh_token: session.refreshToken }),
+        new URLSearchParams({ grant_type: 'refresh_token', refresh_token: stored.refreshToken }),
       );
     } catch (error) {
       // 400 invalid_grant: access was revoked in Spotify or the refresh token expired. Only a new login helps.
       if (error instanceof UpstreamError && (error.status === 400 || error.status === 401)) {
         this.sessions.deleteByIdHash(session.idHash);
-        throw new UnauthorizedException('Your Spotify login has expired. Log in again.');
+        throw new UnauthorizedException(LOGIN_EXPIRED);
       }
       throw error;
     }
 
     const tokens: SpotifyTokens = {
       accessToken: response.access_token,
-      refreshToken: response.refresh_token ?? session.refreshToken,
+      refreshToken: response.refresh_token ?? stored.refreshToken,
       expiresAt: Date.now() + response.expires_in * 1000,
     };
-    this.sessions.saveTokens({ ...session, ...tokens });
+    this.sessions.saveTokens({ ...stored, ...tokens });
     return tokens;
   }
 
@@ -113,4 +126,8 @@ export class SpotifyAuthService {
       body,
     });
   }
+}
+
+function isFresh(tokens: SpotifyTokens): boolean {
+  return tokens.expiresAt - REFRESH_MARGIN_MS > Date.now();
 }

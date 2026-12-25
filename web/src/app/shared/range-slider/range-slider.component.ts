@@ -8,12 +8,20 @@ import {
   ScaleConfig,
   clamp,
   fromPosition,
+  nextValue,
   sameRange,
   snap,
   toPosition,
 } from './range-scale';
 
 type Side = 'min' | 'max';
+
+const ARROW_KEYS = new Map<string, 1 | -1>([
+  ['ArrowRight', 1],
+  ['ArrowUp', 1],
+  ['ArrowLeft', -1],
+  ['ArrowDown', -1],
+]);
 
 const parseNumber = (text: string): number | null => {
   const value = Number(text.trim());
@@ -77,6 +85,20 @@ export class RangeSliderComponent implements FormValueControl<NumberRange> {
     this.#set(side, fromPosition(Number(thumb.value), this.#config()));
     // The handle may have been stopped at the other one; put the DOM thumb where the value really is.
     thumb.value = String(side === 'min' ? this.minPosition() : this.maxPosition());
+  }
+
+  /**
+   * Arrow keys go to the next value. Left to the browser they move one position, which is often too little to
+   * change the value, and then `drag` puts the handle back: it could never leave.
+   */
+  protected nudge(side: Side, event: KeyboardEvent): void {
+    const direction = ARROW_KEYS.get(event.key);
+    if (direction === undefined || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    event.preventDefault();
+    this.#set(side, nextValue(this.value()[side], direction, this.#config()));
+    this.touch.emit();
   }
 
   protected type(side: Side, box: HTMLInputElement): void {

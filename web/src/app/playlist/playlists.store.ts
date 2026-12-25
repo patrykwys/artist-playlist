@@ -2,7 +2,7 @@ import { computed, inject } from '@angular/core';
 import { tapResponse } from '@ngrx/operators';
 import { patchState, signalStore, withComputed, withMethods, withProps, withState } from '@ngrx/signals';
 import { rxMethod } from '@ngrx/signals/rxjs-interop';
-import { Observable, pipe, switchMap } from 'rxjs';
+import { Observable, filter, pipe, switchMap } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { GeneratedPlaylist, TraceEvent } from '../core/models';
 import { withErrors, withLoading } from '../core/store-features';
@@ -13,6 +13,7 @@ interface PlaylistsState {
   loaded: boolean;
   /** The recording being replayed in the Engine view, or being fetched (events still null). */
   replay: { playlistId: string; events: TraceEvent[] | null } | null;
+  _isRefreshing: boolean;
 }
 
 type Source = 'database' | 'spotify';
@@ -20,7 +21,7 @@ type Source = 'database' | 'spotify';
 /** Your playlists made by this app: served from the API's database, re-read from Spotify on Refresh. */
 export const PlaylistsStore = signalStore(
   { providedIn: 'root' },
-  withState<PlaylistsState>({ playlists: [], loaded: false, replay: null }),
+  withState<PlaylistsState>({ playlists: [], loaded: false, replay: null, _isRefreshing: false }),
   withLoading(),
   withErrors(),
   withProps(() => ({ _api: inject(ApiService) })),
@@ -57,19 +58,25 @@ export const PlaylistsStore = signalStore(
       /** 'database' is instant; 'spotify' also picks up renames, deletions and edits made in Spotify. */
       load: rxMethod<Source>(
         pipe(
-          store._startLoadingTap(),
-          switchMap((source) =>
-            request(source).pipe(
+          // Opening the page again must not cancel a Refresh that is still running.
+          filter((source) => source === 'spotify' || !store._isRefreshing()),
+          switchMap((source) => {
+            store._startLoading();
+            patchState(store, { _isRefreshing: source === 'spotify' });
+            return request(source).pipe(
               tapResponse({
                 next: (playlists) => {
                   store.clearError();
                   patchState(store, { playlists, loaded: true });
                 },
                 error: (error) => store._setError(error),
-                finalize: () => store._stopLoading(),
+                finalize: () => {
+                  store._stopLoading();
+                  patchState(store, { _isRefreshing: false });
+                },
               }),
-            ),
-          ),
+            );
+          }),
         ),
       ),
     };

@@ -25,14 +25,17 @@ export const GeneratorStore = signalStore(
   withErrors(),
   withProps(() => ({ _api: inject(ApiService), _seeds: inject(SeedsStore), _auth: inject(AuthStore) })),
   withMethods((store) => ({
-    /** Clears the seeds when a playlist is saved; after a dry run or a failure they stay, to try again. */
+    /**
+     * Clears a playlist's seeds once it is saved, but not those added while it was being made: they are for the next
+     * one. After a dry run or a failure all stay, to try again.
+     */
     generate: rxMethod<GenerateRequest>(
       pipe(
         tap((request) => {
           store.clearError();
+          store._startLoading();
           patchState(store, { latest: null, trace: [], isDryRun: request.dryRun });
         }),
-        store._startLoadingTap(),
         exhaustMap((request) =>
           store._api.generateTraced(request).pipe(
             tapResponse({
@@ -41,7 +44,7 @@ export const GeneratorStore = signalStore(
                 for (const event of events) {
                   if (event.type === 'done' && !store.isDryRun()) {
                     patchState(store, { latest: event.playlist });
-                    store._seeds.clear();
+                    store._seeds.remove(...request.seeds);
                   } else if (event.type === 'error') {
                     store._setError(new Error(event.message));
                     if (event.status === 401) {

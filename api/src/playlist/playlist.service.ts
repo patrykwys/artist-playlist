@@ -195,17 +195,30 @@ export class PlaylistService {
 
     trace.emit({ type: 'stage', stage: 'save' });
     const playlist = await this.spotify.createPlaylist(session, name, buildDescription(request.seeds, request.mode));
-    const snapshotId = await this.spotify.addItems(
-      session,
-      playlist.id,
-      tracks.map((track) => track.uri),
-    );
+    const snapshotId = await this.#addTracks(session, playlist.id, tracks);
     trace.emit({ type: 'saved', name, url: playlist.url });
 
     this.logger.log(`Created "${name}": ${summary}`);
     const result = made(playlist.id, playlist.url);
     this.library.saveGenerated(session, result, snapshotId);
     return result;
+  }
+
+  /** Fills a playlist just created, and removes it when that fails: each failed try would leave an empty one behind. */
+  async #addTracks(session: Session, playlistId: string, tracks: GeneratedTrack[]): Promise<string | null> {
+    try {
+      return await this.spotify.addItems(
+        session,
+        playlistId,
+        tracks.map((track) => track.uri),
+      );
+    } catch (error) {
+      await this.spotify.removePlaylist(session, playlistId).catch((failure: unknown) => {
+        const reason = failure instanceof Error ? failure.message : failure;
+        this.logger.warn(`Could not remove ${playlistId}, left without songs: ${reason}`);
+      });
+      throw error;
+    }
   }
 
   /**

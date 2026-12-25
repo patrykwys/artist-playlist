@@ -16,22 +16,33 @@ export function sleep(ms: number): Promise<void> {
 
 const MAX_RETRIES = 3;
 const RETRY_STATUSES = new Set([429, 503]);
+/** What a Retry-After is held to, so a wrong one neither hammers the service nor hangs the request. */
+const MIN_RETRY_WAIT_MS = 1000;
+const MAX_RETRY_WAIT_MS = 30_000;
 /** Covers connecting, the response and its body; without it a stalled connection hangs a request forever. */
 const REQUEST_TIMEOUT_MS = 20_000;
 
 /**
- * `fetch` with a timeout. A GET that fails without an answer (timeout, DNS, connection reset) is retried with
- * backoff; other methods are not, since repeating a POST could create a playlist twice.
+ * `fetch` with a timeout, through `queue` when given. A GET that fails without an answer (timeout, DNS, connection
+ * reset) is retried with backoff; other methods are not, since repeating a POST could create a playlist twice.
+ * Each retry queues again: many requests failing at once must not come back at once, over the rate limit.
  * Throws UpstreamError (504) when the service never answered.
  */
-export async function request(service: string, url: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
+export async function request(
+  service: string,
+  url: string,
+  init: RequestInit = {},
+  queue?: RequestQueue,
+  attempt = 0,
+): Promise<Response> {
+  const send = (): Promise<Response> => fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    return await (queue ? queue.run(send) : send());
   } catch (error) {
     const isGet = (init.method ?? 'GET').toUpperCase() === 'GET';
     if (isGet && attempt < MAX_RETRIES) {
       await sleep(1000 * 2 ** attempt);
-      return request(service, url, init, attempt + 1);
+      return request(service, url, init, queue, attempt + 1);
     }
     const reason = error instanceof Error ? (error.cause instanceof Error ? error.cause.message : error.message) : '';
     throw new UpstreamError(service, 504, `${service} did not answer${reason ? ` (${reason})` : ''}`);
@@ -39,37 +50,53 @@ export async function request(service: string, url: string, init: RequestInit = 
 }
 
 /**
- * GET/POST JSON through `queue` (when given), retrying on 429 and 503 (honours Retry-After; MusicBrainz answers
- * 503 when busy). The limit is the whole app's, not one request's, so the wait holds the queue back for everyone
- * and the retry queues again. Throws UpstreamError on any other non-2xx, or when the service never answered.
+ * A 2xx answer through `queue` (when given), retrying on 429 and 503 (honours Retry-After; MusicBrainz answers 503
+ * when busy). The limit is the whole app's, not one request's, so the wait holds the queue back for everyone and
+ * the retry queues again. Throws UpstreamError on any other non-2xx, or when the service never answered.
  */
-export async function fetchJson<T>(
+export async function fetchOk(
   service: string,
   url: string,
   init: RequestInit = {},
   queue?: RequestQueue,
   attempt = 0,
-): Promise<T> {
-  const response = await (queue ? queue.run(() => request(service, url, init)) : request(service, url, init));
+): Promise<Response> {
+  const response = await request(service, url, init, queue);
 
   if (RETRY_STATUSES.has(response.status) && attempt < MAX_RETRIES) {
-    const retryAfterSeconds = Number(response.headers.get('retry-after') ?? '1');
-    const waitMs = Math.min(Math.max(retryAfterSeconds, 1), 30) * 1000;
+    const waitMs = retryWaitMs(response.headers.get('retry-after'));
     if (queue) {
       queue.pauseFor(waitMs);
     } else {
       await sleep(waitMs);
     }
-    return fetchJson<T>(service, url, init, queue, attempt + 1);
+    return fetchOk(service, url, init, queue, attempt + 1);
   }
 
   if (!response.ok) {
     const body = await response.text();
     throw new UpstreamError(service, response.status, `${service} ${response.status}: ${body.slice(0, 300)}`);
   }
+  return response;
+}
 
+/** The JSON body of a `fetchOk` answer. */
+export async function fetchJson<T>(
+  service: string,
+  url: string,
+  init: RequestInit = {},
+  queue?: RequestQueue,
+): Promise<T> {
+  const response = await fetchOk(service, url, init, queue);
   const data: T = await response.json();
   return data;
+}
+
+/** Retry-After comes as seconds or as a date. The shortest wait when it is missing or unreadable. */
+function retryWaitMs(retryAfter: string | null): number {
+  const seconds = Number(retryAfter ?? 0);
+  const ms = Number.isNaN(seconds) ? Date.parse(retryAfter ?? '') - Date.now() : seconds * 1000;
+  return Number.isNaN(ms) ? MIN_RETRY_WAIT_MS : Math.min(Math.max(ms, MIN_RETRY_WAIT_MS), MAX_RETRY_WAIT_MS);
 }
 
 /**

@@ -51,6 +51,17 @@ export function fromPosition(position: number, config: ScaleConfig): number {
   return snap(raw, config);
 }
 
+/** The next value on the track above (1) or below (-1) this one, or the value itself when there is none. */
+export function nextValue(value: number, direction: 1 | -1, config: ScaleConfig): number {
+  for (let position = toPosition(value, config); position >= 0 && position <= RESOLUTION; position += direction) {
+    const next = fromPosition(position, config);
+    if ((next - value) * direction > 0) {
+      return next;
+    }
+  }
+  return value;
+}
+
 /** Linear: nearest multiple of step. Log: two significant digits (12,345 → 12,000), so labels stay readable. */
 export function snap(value: number, config: ScaleConfig): number {
   const { floor, ceiling, scale, step } = config;

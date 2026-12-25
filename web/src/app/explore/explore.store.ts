@@ -2,7 +2,7 @@ import { computed, inject } from '@angular/core';
 import { tapResponse } from '@ngrx/operators';
 import { patchState, signalStore, withComputed, withMethods, withProps, withState } from '@ngrx/signals';
 import { rxMethod } from '@ngrx/signals/rxjs-interop';
-import { concatMap, filter, map, pipe, switchMap, tap } from 'rxjs';
+import { EMPTY, concatMap, filter, map, pipe, switchMap, tap } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { ArtistNeighbourhood } from '../core/models';
 import { withErrors, withLoading } from '../core/store-features';
@@ -49,14 +49,21 @@ export const ExploreStore = signalStore(
     }),
   })),
   withMethods((store) => ({
-    /** Loads `artist`'s map, unless it is already on screen. A failed lookup keeps the map that was there. */
+    /**
+     * Loads `artist`'s map. One already on screen isn't loaded again, but a lookup still on its way for another
+     * artist is dropped: its map would replace this one. A failed lookup keeps the map that was there.
+     */
     open: rxMethod<string>(
       pipe(
         map((artist) => artist.trim()),
-        filter((artist) => artist !== '' && artistKey(artist) !== artistKey(store.neighbourhood()?.artist.name ?? '')),
-        tap(() => patchState(store, { isLoading: true })),
-        switchMap((artist) =>
-          store._api.explore(artist).pipe(
+        filter((artist) => artist !== ''),
+        switchMap((artist) => {
+          if (artistKey(artist) === artistKey(store.neighbourhood()?.artist.name ?? '')) {
+            store.clearError();
+            return EMPTY;
+          }
+          store._startLoading();
+          return store._api.explore(artist).pipe(
             tapResponse({
               next: (neighbourhood) => {
                 store.clearError();
@@ -66,15 +73,12 @@ export const ExploreStore = signalStore(
                   seedProblem: null,
                   trail: visit(store.trail(), neighbourhood.artist.name),
                 });
-                store._stopLoading();
               },
-              error: (error) => {
-                store._setError(error);
-                store._stopLoading();
-              },
+              error: (error) => store._setError(error),
+              finalize: () => store._stopLoading(),
             }),
-          ),
-        ),
+          );
+        }),
       ),
     ),
     select(artist: string): void {

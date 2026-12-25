@@ -58,7 +58,12 @@ export class ExplorePageComponent {
   }
 
   protected explore(artist: string): void {
-    void this.#router.navigate(['/explore'], { queryParams: { artist } });
+    if (artist === this.artist()) {
+      // The router ignores the address it is already at, and a lookup that failed there can be tried again.
+      this.store.open(artist);
+    } else {
+      void this.#router.navigate(['/explore'], { queryParams: { artist } });
+    }
   }
 
   protected isSeed(artist: PlacedArtist): boolean {

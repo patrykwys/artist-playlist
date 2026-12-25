@@ -15,7 +15,7 @@ import {
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormValueControl } from '@angular/forms/signals';
 import { LucideCheck, LucideX } from '@lucide/angular';
-import { catchError, debounceTime, forkJoin, map, of, switchMap, tap } from 'rxjs';
+import { catchError, forkJoin, map, of, switchMap, tap, timer } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { ArtistSeed, GenreSeed, PlaylistSeed } from '../core/models';
 
@@ -71,21 +71,27 @@ export class BlockSelectComponent implements FormValueControl<PlaylistSeed[]> {
   readonly #suggestions = toSignal(
     toObservable(this.query).pipe(
       map((text) => text.trim()),
-      // Set before the wait, so "no matches" never shows for text that hasn't been looked up yet.
-      tap((text) => this.isSearching.set(text.length >= MIN_QUERY_LENGTH)),
-      debounceTime(DEBOUNCE_MS),
-      switchMap((text) =>
-        text.length < MIN_QUERY_LENGTH
-          ? of(NO_SUGGESTIONS)
-          : forkJoin({
+      // The wait is inside, so new text drops the lookup of the old one at once: its answer would end the search.
+      switchMap((text) => {
+        const isLongEnough = text.length >= MIN_QUERY_LENGTH;
+        // Set before the wait, so "no matches" never shows for text that hasn't been looked up yet.
+        this.isSearching.set(isLongEnough);
+        if (!isLongEnough) {
+          return of(NO_SUGGESTIONS);
+        }
+        return timer(DEBOUNCE_MS).pipe(
+          switchMap(() =>
+            forkJoin({
               genres: this.#api.genres(text).pipe(catchError(() => of([]))),
               artists: this.#api.search(text).pipe(
                 map((results) => results.artists),
                 catchError(() => of([])),
               ),
             }),
-      ),
-      tap(() => this.isSearching.set(false)),
+          ),
+          tap(() => this.isSearching.set(false)),
+        );
+      }),
     ),
     { initialValue: NO_SUGGESTIONS },
   );

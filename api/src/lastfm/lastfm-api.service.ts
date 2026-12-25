@@ -214,7 +214,7 @@ export class LastfmApiService {
   /** Returns null when Last.fm says the artist or tag does not exist. */
   async #call<T>(method: string, params: Record<string, string>, attempt = 0): Promise<T | null> {
     const query = new URLSearchParams({ method, ...params, api_key: this.config.lastfmApiKey, format: 'json' });
-    const response = await this.#queue.run(() => request('Last.fm', `${BASE_URL}?${query}`));
+    const response = await request('Last.fm', `${BASE_URL}?${query}`, {}, this.#queue);
     const body: (T & Partial<LastfmError>) | null = await response.json().catch(() => null);
 
     if (body?.error !== undefined) {

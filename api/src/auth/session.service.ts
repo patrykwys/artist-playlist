@@ -61,10 +61,12 @@ export class SessionService implements OnModuleInit {
   }
 
   findByCookie(cookieValue: string | null): Session | null {
-    if (!cookieValue) {
-      return null;
-    }
-    const row = this.sessions.findByIdHash(hashCookie(cookieValue));
+    return cookieValue ? this.findByIdHash(hashCookie(cookieValue)) : null;
+  }
+
+  /** The session as stored now: a request keeps the copy it started with, and its tokens may be replaced since. */
+  findByIdHash(idHash: string): Session | null {
+    const row = this.sessions.findByIdHash(idHash);
     const user = row ? this.users.findById(row.user_id) : undefined;
     if (!row || !user) {
       return null;
