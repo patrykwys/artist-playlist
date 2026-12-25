@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { SpotifyAuthService } from '../auth/spotify-auth.service.js';
 import type { Session } from '../auth/session.service.js';
-import { RequestQueue, fetchJson } from '../common/http.js';
+import { RequestQueue, fetchOk } from '../common/http.js';
 import { SpotifyTrackHit } from '../engine/track-matching.js';
 import { ArtistSeed, PlaylistTrack, YearRange } from '../models.js';
 
@@ -140,6 +140,12 @@ export class SpotifyApiService {
     return snapshotId;
   }
 
+  /** Takes a playlist out of the user's library, which is all that deleting one means in Spotify. */
+  async removePlaylist(session: Session, playlistId: string): Promise<void> {
+    const params = new URLSearchParams({ uris: `spotify:playlist:${playlistId}` });
+    await this.#send(session, `/me/library?${params}`, { method: 'DELETE' });
+  }
+
   /** Every playlist in the user's library (owned and followed), as Spotify orders them. */
   async myPlaylists(session: Session): Promise<PlaylistLibrary> {
     const { items, complete } = await this.#pages<SimplifiedPlaylist>(session, '/me/playlists', MAX_LIBRARY_PAGES);
@@ -206,10 +212,16 @@ export class SpotifyApiService {
       }));
   }
 
-  async #request<T>(session: Session, path: string, init: RequestInit = {}): Promise<T> {
+  async #request<T>(session: Session, path: string, init?: RequestInit): Promise<T> {
+    const response = await this.#send(session, path, init);
+    const data: T = await response.json();
+    return data;
+  }
+
+  async #send(session: Session, path: string, init: RequestInit = {}): Promise<Response> {
     const token = await this.auth.accessToken(session);
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-    return fetchJson<T>('Spotify', `${BASE_URL}${path}`, { ...init, headers }, this.#queue);
+    return fetchOk('Spotify', `${BASE_URL}${path}`, { ...init, headers }, this.#queue);
   }
 }
 

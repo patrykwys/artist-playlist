@@ -50,17 +50,17 @@ export async function request(
 }
 
 /**
- * GET/POST JSON through `queue` (when given), retrying on 429 and 503 (honours Retry-After; MusicBrainz answers
- * 503 when busy). The limit is the whole app's, not one request's, so the wait holds the queue back for everyone
- * and the retry queues again. Throws UpstreamError on any other non-2xx, or when the service never answered.
+ * A 2xx answer through `queue` (when given), retrying on 429 and 503 (honours Retry-After; MusicBrainz answers 503
+ * when busy). The limit is the whole app's, not one request's, so the wait holds the queue back for everyone and
+ * the retry queues again. Throws UpstreamError on any other non-2xx, or when the service never answered.
  */
-export async function fetchJson<T>(
+export async function fetchOk(
   service: string,
   url: string,
   init: RequestInit = {},
   queue?: RequestQueue,
   attempt = 0,
-): Promise<T> {
+): Promise<Response> {
   const response = await request(service, url, init, queue);
 
   if (RETRY_STATUSES.has(response.status) && attempt < MAX_RETRIES) {
@@ -70,14 +70,24 @@ export async function fetchJson<T>(
     } else {
       await sleep(waitMs);
     }
-    return fetchJson<T>(service, url, init, queue, attempt + 1);
+    return fetchOk(service, url, init, queue, attempt + 1);
   }
 
   if (!response.ok) {
     const body = await response.text();
     throw new UpstreamError(service, response.status, `${service} ${response.status}: ${body.slice(0, 300)}`);
   }
+  return response;
+}
 
+/** The JSON body of a `fetchOk` answer. */
+export async function fetchJson<T>(
+  service: string,
+  url: string,
+  init: RequestInit = {},
+  queue?: RequestQueue,
+): Promise<T> {
+  const response = await fetchOk(service, url, init, queue);
   const data: T = await response.json();
   return data;
 }
