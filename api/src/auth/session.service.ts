@@ -142,11 +142,12 @@ function hashCookie(cookieValue: string): string {
   return createHash('sha256').update(cookieValue).digest('hex');
 }
 
+/** The value as it was sent. This app's cookies are hex, so nothing needs decoding, and decoding "50%" throws. */
 export function readCookie(header: string | undefined, name: string): string | null {
   for (const part of (header ?? '').split(';')) {
     const [key, ...rest] = part.trim().split('=');
     if (key === name) {
-      return decodeURIComponent(rest.join('='));
+      return rest.join('=');
     }
   }
   return null;
