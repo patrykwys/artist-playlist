@@ -1,3 +1,6 @@
+import { isPlace } from './places.js';
+import { withoutAccents } from './text.js';
+
 export type TagMap = ReadonlyMap<string, number>;
 
 export interface RawTag {
@@ -14,6 +17,7 @@ const JUNK_TAGS = new Set([
   'favourite',
   'my favorite',
   'my favourites',
+  'my top songs',
   'love',
   'loved',
   'awesome',
@@ -37,46 +41,6 @@ const JUNK_TAGS = new Set([
   'band',
 ]);
 
-const PLACE_TAGS = new Set([
-  'american',
-  'usa',
-  'us',
-  'british',
-  'uk',
-  'english',
-  'irish',
-  'scottish',
-  'welsh',
-  'australian',
-  'australia',
-  'canadian',
-  'canada',
-  'german',
-  'french',
-  'swedish',
-  'norwegian',
-  'finnish',
-  'danish',
-  'dutch',
-  'belgian',
-  'polish',
-  'italian',
-  'spanish',
-  'japanese',
-  'korean',
-  'brazilian',
-  'mexican',
-  'ghanaian',
-  'nigerian',
-  'african',
-  'european',
-  'new york',
-  'london',
-  'los angeles',
-  'atlanta',
-  'chicago',
-]);
-
 const ALIASES = new Map([
   ['hiphop', 'hip hop'],
   ['r and b', 'rnb'],
@@ -88,20 +52,17 @@ const ALIASES = new Map([
 ]);
 
 export function normalizeTag(raw: string): string {
-  const cleaned = raw
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
+  const cleaned = withoutAccents(raw)
     .replace(/&/g, ' and ')
     .replace(/[_/-]+/g, ' ')
-    .replace(/[^a-z0-9 +]/g, '')
+    .replace(/[^\p{L}\p{M}\p{N} +]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
   return ALIASES.get(cleaned) ?? cleaned;
 }
 
 export function isUsableTag(tag: string): boolean {
-  return tag.length > 1 && !JUNK_TAGS.has(tag) && !PLACE_TAGS.has(tag) && !/^\d+$/.test(tag);
+  return tag.length > 1 && !JUNK_TAGS.has(tag) && !isPlace(tag) && !/^\d+$/.test(tag);
 }
 
 /** Weighted tag profile: junk and low-weight tags dropped, spellings merged (strongest weight wins). */
