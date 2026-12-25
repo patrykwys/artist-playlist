@@ -51,7 +51,8 @@ export function layoutMap({ artist, neighbours, links }: ArtistNeighbourhood): M
     const tag = topTag(neighbour);
     groups.set(tag, [...(groups.get(tag) ?? []), neighbour]);
   }
-  const ordered = [...groups.values()].sort((a, b) => b.length - a.length).flat();
+  const bySize = [...groups].sort(([, a], [, b]) => b.length - a.length);
+  const ordered = bySize.flatMap(([, group]) => group);
   const matches = neighbours.map((neighbour) => neighbour.match);
   const [lowest, highest] = [Math.min(...matches), Math.max(...matches)];
 
@@ -78,10 +79,10 @@ export function layoutMap({ artist, neighbours, links }: ArtistNeighbourhood): M
   return {
     artists: [middle, ...[...placed].sort((a, b) => (b.match ?? 0) - (a.match ?? 0))],
     links: [...spokes, ...between],
-    legend: [...groups.keys()]
-      .filter((tag) => tag !== '')
+    legend: bySize
+      .filter(([tag]) => tag !== '')
       .slice(0, LEGEND_TAGS)
-      .map((tag) => ({ tag, hue: hueOf(tag) })),
+      .map(([tag]) => ({ tag, hue: hueOf(tag) })),
   };
 }
 
