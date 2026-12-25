@@ -27,12 +27,14 @@ export function isMadeByApp(description: string | null): boolean {
 
 /** Reads both the current format and the first version ("Seeds: a, b. Mode: blend. Built with Last.fm data."). */
 export function parseDescription(description: string | null): ParsedDescription {
-  const match = /Seeds: (.*?)\.\s+(?:Mix|Mode): (blend|bridge)\./.exec(decodeHtml(description ?? ''));
+  const match = /Seeds: (.*?)\.\s+(Mix|Mode): (blend|bridge)\./.exec(decodeHtml(description ?? ''));
   if (!match) {
     return { seeds: [], mode: null };
   }
-  const [, list, mode] = match;
-  const parts = list.includes(SEPARATOR.trim()) ? list.split(SEPARATOR.trim()) : list.split(',');
+  const [, list, label, mode] = match;
+  // Only the first version put commas between seeds. Since then they belong to names, as in "Tyler, The Creator".
+  // A list too long for Spotify is cut off, maybe inside its last separator.
+  const parts = list.split(label === 'Mode' ? ',' : /\s·(?:\s|$)/);
   const seeds = parts
     .map((part) => part.trim())
     .filter((part) => part.length > 0)
