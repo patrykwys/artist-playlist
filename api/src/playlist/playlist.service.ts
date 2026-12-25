@@ -106,7 +106,8 @@ export class PlaylistService {
       this.pools.gather(
         {
           seeds: request.seeds,
-          perSeed: Math.ceil(poolSize / request.seeds.length),
+          mode: request.mode,
+          perSeed: request.mode === 'bridge' ? poolSize : Math.ceil(poolSize / request.seeds.length),
           wanted: poolSize,
           listeners: request.listeners,
           countries: request.countries,

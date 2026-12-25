@@ -26,6 +26,20 @@ export function shortlist(
   return [...keys];
 }
 
+/**
+ * One order for all the seeds together: artists linked to the most seeds first, then by their weakest link.
+ * A Bridge playlist is shortlisted by it, because the artists it ranks highest are fairly close to every seed and
+ * often among the very closest of none, so a shortlist per seed would leave them out.
+ */
+export function commonGround(scoresPerSeed: readonly ReadonlyMap<string, number>[]): Map<string, number> {
+  const links = new Map<string, number[]>();
+  for (const [key, score] of scoresPerSeed.flatMap((scores) => [...scores])) {
+    links.set(key, [...(links.get(key) ?? []), score]);
+  }
+  // A link is never stronger than 1, so one more seed always counts for more.
+  return new Map([...links].map(([key, scores]) => [key, scores.length + Math.min(...scores)]));
+}
+
 /** Splits a total as evenly as possible: quotas(10, 3) → [4, 3, 3]. */
 export function quotas(total: number, parts: number): number[] {
   return Array.from({ length: parts }, (_, index) => Math.floor(total / parts) + (index < total % parts ? 1 : 0));

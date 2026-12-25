@@ -99,6 +99,7 @@ export class EvaluationService implements OnModuleInit {
     for (const fold of planned) {
       const pool = await this.pools.gather({
         seeds: fold.seeds.map((name) => ({ type: 'artist', name })),
+        mode: 'blend',
         perSeed: CANDIDATES_PER_SEED,
         wanted: 0,
         listeners: null,

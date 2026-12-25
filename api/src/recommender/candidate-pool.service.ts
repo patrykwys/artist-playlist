@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { CandidatePool, PoolArtist, PoolSeed } from '../engine/ranking.js';
-import { artistKey, shortlist } from '../engine/scoring.js';
+import { artistKey, commonGround, shortlist } from '../engine/scoring.js';
 import { median } from '../engine/stats.js';
 import { RawTag, TagMap, blockedTagOf, normalizeTag, toTagMap, topRawTags, topTags } from '../engine/tags.js';
 import { Edges, WalkScores, walkScores } from '../engine/walk.js';
 import { LastfmApiService } from '../lastfm/lastfm-api.service.js';
-import { CheckVerdict, ListenerFilter, PlaylistSeed, TraceSourceKind } from '../models.js';
+import { CheckVerdict, ListenerFilter, MixMode, PlaylistSeed, TraceSourceKind } from '../models.js';
 import { GenerationTrace, NO_TRACE, TRACE_SAMPLE } from '../playlist/generation-trace.js';
 import { WikidataApiService } from '../wikidata/wikidata-api.service.js';
 import { ArtistCountryService } from './artist-country.service.js';
@@ -51,7 +51,9 @@ export type WalkKind = keyof WalkScores;
 
 export interface PoolRequest {
   seeds: PlaylistSeed[];
-  /** Candidates kept per seed (per walk) before filters; each costs Last.fm lookups on a first run. */
+  /** blend: a shortlist per seed. bridge: one for all of them, common ground first. */
+  mode: MixMode;
+  /** Candidates per shortlist (and per walk) before filters; each costs Last.fm lookups on a first run. */
   perSeed: number;
   /** How many candidates the filters should try to leave. */
   wanted: number;
@@ -135,7 +137,10 @@ export class CandidatePoolService {
 
     // Blocked artists still link others in the walk; they just never become candidates.
     const exclude = new Set([...seedKeys, ...request.blockedArtists.map(artistKey)]);
-    const ordering = walks.flatMap((walk) => request.walks.map((kind) => walk[kind]));
+    const ordering = request.walks.flatMap((kind) => {
+      const scores = walks.map((walk) => walk[kind]);
+      return request.mode === 'bridge' ? [commonGround(scores)] : scores;
+    });
     trace.emit({ type: 'reached', artists: new Set(ordering.flatMap((scores) => [...scores.keys()])).size });
     trace.emit({ type: 'stage', stage: 'filter' });
     // Only for the trace: the excluded artists that would otherwise have been among the closest.
