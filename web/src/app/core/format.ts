@@ -29,9 +29,12 @@ const COMPACT_MULTIPLIERS = new Map([
   ['b', 1_000_000_000],
 ]);
 
-/** 950 → "950", 50_000 → "50k", 1_250_000 → "1.3M". */
+/** The part of a unit from which a number is shown in it: any less rounds to 999 of the unit before. */
+const UNIT_FROM = 0.9995;
+
+/** 950 → "950", 50_000 → "50k", 999_500 → "1M", 1_250_000 → "1.3M". */
 export function formatCompact(value: number): string {
-  const unit = COMPACT_UNITS.find((item) => Math.abs(value) >= item.value);
+  const unit = COMPACT_UNITS.find((item) => Math.abs(value) >= item.value * UNIT_FROM);
   if (!unit) {
     return String(Math.round(value));
   }
@@ -39,9 +42,14 @@ export function formatCompact(value: number): string {
   return `${scaled >= 10 ? Math.round(scaled) : Math.round(scaled * 10) / 10}${unit.suffix}`;
 }
 
-/** "50k", "1.2m", "1,000", "2 500 000" → numbers; anything else → null. */
+/** Commas that separate thousands, as in "1,000" and "12,500,000". Any other comma is a decimal one, as in "1,5k". */
+const THOUSANDS = /^[1-9]\d{0,2}(?:,\d{3})+(?![\d,])/;
+
+/** "50k", "1.2m", "1,2m", "1,000", "2 500 000" → numbers; anything else → null. */
 export function parseCompact(text: string): number | null {
-  const match = /^(\d+(?:\.\d+)?)\s*([kmb])?$/i.exec(text.trim().replace(/[,\s_](?=\d)/g, ''));
+  const compact = text.trim().replace(/[\s_](?=\d)/g, '');
+  const plain = THOUSANDS.test(compact) ? compact.replaceAll(',', '') : compact.replace(',', '.');
+  const match = /^(\d+(?:\.\d+)?)\s*([kmb])?$/i.exec(plain);
   if (!match) {
     return null;
   }
