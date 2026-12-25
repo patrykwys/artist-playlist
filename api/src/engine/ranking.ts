@@ -87,14 +87,9 @@ export interface RankedBucket {
  * Each bucket is then ordered by MMR with `lambda`, so near-identical artists don't take every slot.
  */
 export function rankPool(pool: CandidatePool, params: ScoringParams, mode: MixMode): RankedBucket[] {
-  const { scoreAgainst, vectorOf } = scorer(pool, params);
+  const { scoreAgainst, likeness } = scorer(pool, params);
   const order = (artists: RankedArtist[]): RankedArtist[] =>
-    mmr(
-      artists,
-      (artist) => artist.score.relevance,
-      (a, b) => cosine(vectorOf(a), vectorOf(b)),
-      params.lambda,
-    );
+    mmr(artists, (artist) => artist.score.relevance, likeness, params.lambda);
 
   if (mode === 'bridge') {
     const ranked = pool.artists.map((artist): RankedArtist => {
@@ -119,8 +114,12 @@ export function rankPool(pool: CandidatePool, params: ScoringParams, mode: MixMo
 export interface Scorer {
   /** relevance(c, s) and its parts, against the seed at `seedIndex`. */
   scoreAgainst(artist: PoolArtist, seedIndex: number): Score;
-  /** The artist's tag profile with the request's rarity weighting (TF-IDF or plain). */
-  vectorOf(artist: PoolArtist): TagMap;
+  /**
+   * How much of a repeat `artist` is after `picked`: how alike their tags are, which variety pushes apart. An artist
+   * without tags always counts as a repeat: nothing says they differ, and at 0 they would rise the more variety is
+   * asked for.
+   */
+  likeness(artist: PoolArtist, picked: PoolArtist): number;
 }
 
 /** rankPool's building blocks, also for explaining a ranking (the Engine view's mixing desk). */
@@ -130,7 +129,7 @@ export function scorer(pool: CandidatePool, params: ScoringParams): Scorer {
   const seedVectors = pool.seeds.map((seed) => weigh(seed.tags));
   const vectorOf = (artist: PoolArtist): TagMap => vectors.get(artist.key) ?? weigh(artist.tags);
   return {
-    vectorOf,
+    likeness: (artist, picked) => (artist.tags.size === 0 ? 1 : cosine(vectorOf(artist), vectorOf(picked))),
     scoreAgainst: (artist, seedIndex) => {
       const seed = pool.seeds[seedIndex];
       const walk = (params.hops === 2 ? seed.twoHop : seed.oneHop).get(artist.key) ?? 0;

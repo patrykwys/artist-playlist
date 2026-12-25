@@ -9,8 +9,10 @@ export interface WalkScores {
 }
 
 /**
- * Scores every artist reachable from one seed. Two hops: walk(c) = direct(c) + damping · Σₙ direct(n) · edge(n, c),
- * so an artist that several close neighbours point to outranks one that a single neighbour mentions.
+ * Scores every artist reachable from one seed. Two hops: walk(c) = direct(c) + damping · the neighbours' average
+ * link to c, closer neighbours counting more. An artist several close neighbours point to outranks one a single
+ * neighbour mentions; averaging (a sum grows with every neighbour) keeps a scene's regulars from crowding out the
+ * artists linked to the seed itself.
  * Both maps are scaled so the best artist scores 1; `exclude` (the seeds) never scores.
  */
 export function walkScores(
@@ -19,10 +21,15 @@ export function walkScores(
   damping: number,
   exclude: ReadonlySet<string>,
 ): WalkScores {
+  // A neighbour Last.fm knows nobody similar to has no say, so it doesn't water down the others'.
+  const asked = [...neighbours]
+    .map(([via, edges]) => ({ strength: direct.get(via) ?? 0, edges }))
+    .filter(({ strength, edges }) => strength > 0 && edges.size > 0);
+  const total = asked.reduce((sum, { strength }) => sum + strength, 0);
   const twoHop = new Map(direct);
-  for (const [via, viaStrength] of direct) {
-    for (const [key, strength] of neighbours.get(via) ?? []) {
-      twoHop.set(key, (twoHop.get(key) ?? 0) + damping * viaStrength * strength);
+  for (const { strength, edges } of asked) {
+    for (const [key, link] of edges) {
+      twoHop.set(key, (twoHop.get(key) ?? 0) + (damping * strength * link) / total);
     }
   }
   return { oneHop: normalized(direct, exclude), twoHop: normalized(twoHop, exclude) };
