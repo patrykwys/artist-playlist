@@ -1,11 +1,17 @@
 import { Controller, Get, HttpCode, Logger, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
-import type { Request, Response } from 'express';
+import type { CookieOptions, Request, Response } from 'express';
+import { randomBytes } from 'node:crypto';
 import { AppConfig } from '../config.js';
 import type { SpotifyUser } from '../models.js';
 import { CurrentSession, SessionGuard } from './session.guard.js';
 import { SESSION_COOKIE, SESSION_MAX_AGE_MS, SessionService, readCookie } from './session.service.js';
 import type { Session } from './session.service.js';
 import { SpotifyAuthService } from './spotify-auth.service.js';
+
+/** Holds the one-time code of a login under way, so only the browser that started a login can finish it. */
+const LOGIN_COOKIE = 'login';
+const LOGIN_MAX_AGE_MS = 10 * 60 * 1000;
+const COOKIE_OPTIONS: CookieOptions = { httpOnly: true, sameSite: 'lax', path: '/' };
 
 @Controller('auth')
 export class AuthController {
@@ -19,7 +25,9 @@ export class AuthController {
 
   @Get('login')
   login(@Res() response: Response): void {
-    response.redirect(this.spotifyAuth.authorizeUrl(this.sessions.createLoginState()));
+    const state = randomBytes(16).toString('hex');
+    response.cookie(LOGIN_COOKIE, state, { ...COOKIE_OPTIONS, maxAge: LOGIN_MAX_AGE_MS });
+    response.redirect(this.spotifyAuth.authorizeUrl(state));
   }
 
   @Get('callback')
@@ -27,13 +35,16 @@ export class AuthController {
     @Query('code') code: string | undefined,
     @Query('state') state: string | undefined,
     @Query('error') error: string | undefined,
+    @Req() request: Request,
     @Res() response: Response,
   ): Promise<void> {
-    if (error || !code || !this.sessions.consumeLoginState(state)) {
-      this.logger.warn(`Spotify login failed: ${error ?? 'missing code or bad state'}`);
+    const isStartedHere = Boolean(state) && readCookie(request.headers.cookie, LOGIN_COOKIE) === state;
+    if (error || !code || !isStartedHere) {
+      this.logger.warn(`Spotify login failed: ${error ?? 'missing code, or not started in this browser'}`);
       response.redirect(`${this.config.appUrl}/?login=failed`);
       return;
     }
+    response.clearCookie(LOGIN_COOKIE, COOKIE_OPTIONS);
 
     // The browser is on this page, not the app: a failure here goes back to the app's message, not a JSON error.
     let cookieValue: string;
@@ -46,12 +57,7 @@ export class AuthController {
       response.redirect(`${this.config.appUrl}/?login=failed`);
       return;
     }
-    response.cookie(SESSION_COOKIE, cookieValue, {
-      httpOnly: true,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: SESSION_MAX_AGE_MS,
-    });
+    response.cookie(SESSION_COOKIE, cookieValue, { ...COOKIE_OPTIONS, maxAge: SESSION_MAX_AGE_MS });
     response.redirect(this.config.appUrl);
   }
 
@@ -66,6 +72,6 @@ export class AuthController {
   @HttpCode(204)
   logout(@Req() request: Request, @Res({ passthrough: true }) response: Response): void {
     this.sessions.delete(readCookie(request.headers.cookie, SESSION_COOKIE));
-    response.clearCookie(SESSION_COOKIE, { path: '/' });
+    response.clearCookie(SESSION_COOKIE, COOKIE_OPTIONS);
   }
 }

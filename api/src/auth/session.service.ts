@@ -7,7 +7,6 @@ import { UserRepository } from './user.repository.js';
 
 export const SESSION_COOKIE = 'sid';
 export const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-const LOGIN_STATE_TTL_MS = 10 * 60 * 1000;
 const TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 
 /** The logged-in user as the rest of the API sees it, tokens already decrypted. */
@@ -30,7 +29,6 @@ export interface SpotifyTokens {
 @Injectable()
 export class SessionService implements OnModuleInit {
   private readonly logger = new Logger(SessionService.name);
-  readonly #loginStates = new Map<string, number>();
 
   constructor(
     private readonly sessions: SessionRepository,
@@ -95,28 +93,6 @@ export class SessionService implements OnModuleInit {
 
   deleteByIdHash(idHash: string): void {
     this.sessions.delete(idHash);
-  }
-
-  createLoginState(): string {
-    // Logins abandoned on Spotify's page never come back to consume their state.
-    const now = Date.now();
-    for (const [expired, expiresAt] of this.#loginStates) {
-      if (expiresAt <= now) {
-        this.#loginStates.delete(expired);
-      }
-    }
-    const state = randomBytes(16).toString('hex');
-    this.#loginStates.set(state, now + LOGIN_STATE_TTL_MS);
-    return state;
-  }
-
-  consumeLoginState(state: string | undefined): boolean {
-    if (!state) {
-      return false;
-    }
-    const expiresAt = this.#loginStates.get(state);
-    this.#loginStates.delete(state);
-    return expiresAt !== undefined && expiresAt > Date.now();
   }
 
   /** A session encrypted with an older TOKEN_ENCRYPTION_KEY can't be read: drop it and treat it as logged out. */
