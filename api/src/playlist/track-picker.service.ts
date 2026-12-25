@@ -77,7 +77,10 @@ interface BucketState {
 interface UsedSets {
   artists: Set<string>;
   uris: Set<string>;
-  /** `songKey`s, so another release of a song already in (single, album, compilation) stays out. */
+  /**
+   * `songKey`s for every artist credited, so a song already in stays out: other releases of it (single, album,
+   * compilation), and the same one found through another of its artists.
+   */
   songs: Set<string>;
 }
 
@@ -217,8 +220,6 @@ export class TrackPickerService {
     }
 
     const { hit, similarTo } = found;
-    context.used.uris.add(hit.uri);
-    context.used.songs.add(songKey(artist, hit.name));
     const track: PlaylistTrack = {
       uri: hit.uri,
       title: hit.name,
@@ -231,12 +232,12 @@ export class TrackPickerService {
 
   /** The first of the best few choices, not in the playlist yet, that Spotify has. */
   async #findByTitle(context: FillContext, artist: PickableArtist, choices: TrackChoice[]): Promise<Found | null> {
-    const fresh = choices.filter(({ title }) => !context.used.songs.has(songKey(artist, title)));
+    const fresh = choices.filter(({ title }) => !context.used.songs.has(songKey(artist.key, title)));
     for (const { title, similarTo } of fresh.slice(0, TRACK_ATTEMPTS)) {
       const hits = await this.spotify.searchTracks(context.session, artist.name, title);
       const hit = findMatch(hits, artist.name, title);
       if (hit && isUsable(context, artist, hit)) {
-        return { hit, similarTo };
+        return take(context, artist, hit, similarTo);
       }
     }
     return null;
@@ -257,14 +258,14 @@ export class TrackPickerService {
     for (const { title, similarTo } of choices) {
       const hit = findMatch(hits, artist.name, title);
       if (hit) {
-        return { hit, similarTo };
+        return take(context, artist, hit, similarTo);
       }
     }
     const name = normalizeName(artist.name);
     const hit = hits.find(
       (track) => !isFillerTitle(track.name) && track.artists.some((credit) => normalizeName(credit) === name),
     );
-    return hit ? { hit, similarTo: null } : null;
+    return hit ? take(context, artist, hit, null) : null;
   }
 
   #tracksInYears(context: FillContext, artist: PickableArtist, years: YearRange): Promise<SpotifyTrackHit[]> {
@@ -281,17 +282,29 @@ export class TrackPickerService {
   }
 }
 
-/** Not in the playlist yet (in any release) and crediting no blocked artist. */
+/** Not in the playlist yet (in any release, through any of its artists) and crediting no blocked artist. */
 function isUsable({ used, blocked }: FillContext, artist: PickableArtist, hit: SpotifyTrackHit): boolean {
   return (
     !used.uris.has(hit.uri) &&
-    !used.songs.has(songKey(artist, hit.name)) &&
+    !songKeys(artist, hit).some((song) => used.songs.has(song)) &&
     !hit.artists.some((credit) => blocked.has(artistKey(credit)))
   );
 }
 
-function songKey(artist: PickableArtist, title: string): string {
-  return `${artist.key}|${normalizeName(title)}`;
+/** Marks the song as in the playlist, in the same step as the check: other artists are being looked up meanwhile. */
+function take({ used }: FillContext, artist: PickableArtist, hit: SpotifyTrackHit, similarTo: string | null): Found {
+  used.uris.add(hit.uri);
+  songKeys(artist, hit).forEach((song) => used.songs.add(song));
+  return { hit, similarTo };
+}
+
+/** The song under the artist it was looked up for and under everyone it credits. */
+function songKeys(artist: PickableArtist, hit: SpotifyTrackHit): string[] {
+  return [artist.key, ...hit.artists.map(artistKey)].map((key) => songKey(key, hit.name));
+}
+
+function songKey(artist: string, title: string): string {
+  return `${artist}|${normalizeName(title)}`;
 }
 
 function withinYears(year: number, { min, max }: YearRange): boolean {
