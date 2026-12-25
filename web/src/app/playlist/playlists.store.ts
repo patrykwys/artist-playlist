@@ -57,9 +57,9 @@ export const PlaylistsStore = signalStore(
       /** 'database' is instant; 'spotify' also picks up renames, deletions and edits made in Spotify. */
       load: rxMethod<Source>(
         pipe(
-          store._startLoadingTap(),
-          switchMap((source) =>
-            request(source).pipe(
+          switchMap((source) => {
+            store._startLoading();
+            return request(source).pipe(
               tapResponse({
                 next: (playlists) => {
                   store.clearError();
@@ -68,8 +68,8 @@ export const PlaylistsStore = signalStore(
                 error: (error) => store._setError(error),
                 finalize: () => store._stopLoading(),
               }),
-            ),
-          ),
+            );
+          }),
         ),
       ),
     };

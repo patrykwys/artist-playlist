@@ -30,9 +30,9 @@ export const GeneratorStore = signalStore(
       pipe(
         tap((request) => {
           store.clearError();
+          store._startLoading();
           patchState(store, { latest: null, trace: [], isDryRun: request.dryRun });
         }),
-        store._startLoadingTap(),
         exhaustMap((request) =>
           store._api.generateTraced(request).pipe(
             tapResponse({
