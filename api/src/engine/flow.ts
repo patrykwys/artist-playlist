@@ -6,7 +6,7 @@ const MIN_GAIN = 1e-9;
 /**
  * Orders tracks so neighbours sound alike. Starts with the first item, keeps appending the remaining item most
  * similar to the last one (greedy nearest neighbour), then repairs the chain with 2-opt. Never puts the same
- * artist twice in a row while another choice exists. Ties keep the original order.
+ * artist twice in a row when some order avoids it. Ties keep the original order.
  */
 export function flowOrder<T>(
   items: readonly T[],
@@ -53,7 +53,10 @@ export function nearestNeighbourChain(
     chain.push(current);
     const last = current;
     const otherArtists = remaining.filter((index) => differentArtist(index, last));
-    const choices = otherArtists.length > 0 ? otherArtists : remaining;
+    const countOfArtist = (index: number): number => remaining.filter((other) => !differentArtist(index, other)).length;
+    // An artist with over half of what's left can't wait: after anyone else, two of its tracks would have to meet.
+    const urgent = otherArtists.filter((index) => countOfArtist(index) > remaining.length / 2);
+    const choices = [urgent, otherArtists, remaining].find((group) => group.length > 0) ?? [];
     let next: number | undefined;
     let nextSimilarity = Number.NEGATIVE_INFINITY;
     for (const index of choices) {
