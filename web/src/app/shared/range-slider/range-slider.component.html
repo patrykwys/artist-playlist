@@ -37,6 +37,7 @@
       [attr.data-on-top]="minOnTop()"
       [disabled]="disabled()"
       (input)="drag('min', minThumb)"
+      (keydown)="nudge('min', $event)"
       (change)="touch.emit()"
     />
     <input
@@ -48,6 +49,7 @@
       [value]="maxPosition()"
       [disabled]="disabled()"
       (input)="drag('max', maxThumb)"
+      (keydown)="nudge('max', $event)"
       (change)="touch.emit()"
     />
   </div>
