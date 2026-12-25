@@ -62,13 +62,9 @@ export const SeedsStore = signalStore(
         patchState(store, { seeds: [...store.seeds(), seed] });
         search('');
       },
-      remove(seed: Seed): void {
-        const key = seedKey(seed);
-        patchState(store, { seeds: store.seeds().filter((item) => seedKey(item) !== key) });
-      },
-      /** Called once a playlist is generated, so the next one starts from scratch. */
-      clear(): void {
-        patchState(store, { seeds: [] });
+      remove(...seeds: Seed[]): void {
+        const keys = new Set(seeds.map(seedKey));
+        patchState(store, { seeds: store.seeds().filter((seed) => !keys.has(seedKey(seed))) });
       },
     };
   }),
