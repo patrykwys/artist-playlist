@@ -16,6 +16,9 @@ export function sleep(ms: number): Promise<void> {
 
 const MAX_RETRIES = 3;
 const RETRY_STATUSES = new Set([429, 503]);
+/** What a Retry-After is held to, so a wrong one neither hammers the service nor hangs the request. */
+const MIN_RETRY_WAIT_MS = 1000;
+const MAX_RETRY_WAIT_MS = 30_000;
 /** Covers connecting, the response and its body; without it a stalled connection hangs a request forever. */
 const REQUEST_TIMEOUT_MS = 20_000;
 
@@ -61,8 +64,7 @@ export async function fetchJson<T>(
   const response = await request(service, url, init, queue);
 
   if (RETRY_STATUSES.has(response.status) && attempt < MAX_RETRIES) {
-    const retryAfterSeconds = Number(response.headers.get('retry-after') ?? '1');
-    const waitMs = Math.min(Math.max(retryAfterSeconds, 1), 30) * 1000;
+    const waitMs = retryWaitMs(response.headers.get('retry-after'));
     if (queue) {
       queue.pauseFor(waitMs);
     } else {
@@ -78,6 +80,13 @@ export async function fetchJson<T>(
 
   const data: T = await response.json();
   return data;
+}
+
+/** Retry-After comes as seconds or as a date. The shortest wait when it is missing or unreadable. */
+function retryWaitMs(retryAfter: string | null): number {
+  const seconds = Number(retryAfter ?? 0);
+  const ms = Number.isNaN(seconds) ? Date.parse(retryAfter ?? '') - Date.now() : seconds * 1000;
+  return Number.isNaN(ms) ? MIN_RETRY_WAIT_MS : Math.min(Math.max(ms, MIN_RETRY_WAIT_MS), MAX_RETRY_WAIT_MS);
 }
 
 /**
