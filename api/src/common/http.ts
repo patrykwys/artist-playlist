@@ -20,18 +20,26 @@ const RETRY_STATUSES = new Set([429, 503]);
 const REQUEST_TIMEOUT_MS = 20_000;
 
 /**
- * `fetch` with a timeout. A GET that fails without an answer (timeout, DNS, connection reset) is retried with
- * backoff; other methods are not, since repeating a POST could create a playlist twice.
+ * `fetch` with a timeout, through `queue` when given. A GET that fails without an answer (timeout, DNS, connection
+ * reset) is retried with backoff; other methods are not, since repeating a POST could create a playlist twice.
+ * Each retry queues again: many requests failing at once must not come back at once, over the rate limit.
  * Throws UpstreamError (504) when the service never answered.
  */
-export async function request(service: string, url: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
+export async function request(
+  service: string,
+  url: string,
+  init: RequestInit = {},
+  queue?: RequestQueue,
+  attempt = 0,
+): Promise<Response> {
+  const send = (): Promise<Response> => fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    return await (queue ? queue.run(send) : send());
   } catch (error) {
     const isGet = (init.method ?? 'GET').toUpperCase() === 'GET';
     if (isGet && attempt < MAX_RETRIES) {
       await sleep(1000 * 2 ** attempt);
-      return request(service, url, init, attempt + 1);
+      return request(service, url, init, queue, attempt + 1);
     }
     const reason = error instanceof Error ? (error.cause instanceof Error ? error.cause.message : error.message) : '';
     throw new UpstreamError(service, 504, `${service} did not answer${reason ? ` (${reason})` : ''}`);
@@ -50,7 +58,7 @@ export async function fetchJson<T>(
   queue?: RequestQueue,
   attempt = 0,
 ): Promise<T> {
-  const response = await (queue ? queue.run(() => request(service, url, init)) : request(service, url, init));
+  const response = await request(service, url, init, queue);
 
   if (RETRY_STATUSES.has(response.status) && attempt < MAX_RETRIES) {
     const retryAfterSeconds = Number(response.headers.get('retry-after') ?? '1');
