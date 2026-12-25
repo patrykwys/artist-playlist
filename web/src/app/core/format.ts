@@ -29,9 +29,12 @@ const COMPACT_MULTIPLIERS = new Map([
   ['b', 1_000_000_000],
 ]);
 
-/** 950 → "950", 50_000 → "50k", 1_250_000 → "1.3M". */
+/** The part of a unit from which a number is shown in it: any less rounds to 999 of the unit before. */
+const UNIT_FROM = 0.9995;
+
+/** 950 → "950", 50_000 → "50k", 999_500 → "1M", 1_250_000 → "1.3M". */
 export function formatCompact(value: number): string {
-  const unit = COMPACT_UNITS.find((item) => Math.abs(value) >= item.value);
+  const unit = COMPACT_UNITS.find((item) => Math.abs(value) >= item.value * UNIT_FROM);
   if (!unit) {
     return String(Math.round(value));
   }
