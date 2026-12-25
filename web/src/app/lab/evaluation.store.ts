@@ -1,8 +1,9 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { computed, inject } from '@angular/core';
 import { tapResponse } from '@ngrx/operators';
 import { patchState, signalStore, withComputed, withMethods, withProps, withState } from '@ngrx/signals';
 import { rxMethod } from '@ngrx/signals/rxjs-interop';
-import { exhaustMap, switchMap, takeWhile, timer } from 'rxjs';
+import { EMPTY, exhaustMap, of, retry, switchMap, takeWhile, tap, timer } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { EvaluationPlaylist, EvaluationRun, StartEvaluation } from '../core/models';
 import { withErrors, withLoading } from '../core/store-features';
@@ -29,13 +30,23 @@ export const EvaluationStore = signalStore(
     const replaceRun = (run: EvaluationRun): void =>
       patchState(store, { runs: store.runs().map((existing) => (existing.id === run.id ? run : existing)) });
 
-    /** Re-reads a running evaluation every few seconds until it finishes. */
+    /**
+     * Re-reads a running evaluation every few seconds until it finishes. A read that fails is tried again, or the
+     * run would look as if it never ended; a refusal (logged out, no such run) isn't: it would be refused again.
+     */
     const watch = rxMethod<string>(
       switchMap((id) =>
         timer(POLL_MS, POLL_MS).pipe(
           switchMap(() => store._api.evaluation(id)),
           takeWhile((run) => run.status === 'running', true),
-          tapResponse({ next: replaceRun, error: (error) => store._setError(error) }),
+          tap({
+            next: (run) => {
+              store.clearError();
+              replaceRun(run);
+            },
+            error: (error: unknown) => store._setError(error),
+          }),
+          retry({ delay: (error: unknown) => (isRefusal(error) ? EMPTY : of(true)) }),
         ),
       ),
     );
@@ -79,3 +90,7 @@ export const EvaluationStore = signalStore(
     };
   }),
 );
+
+function isRefusal(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && error.status >= 400 && error.status < 500;
+}
