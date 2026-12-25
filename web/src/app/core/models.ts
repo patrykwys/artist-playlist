@@ -293,7 +293,7 @@ export type TraceEvent =
   | { type: 'pool'; artists: number }
   | {
       type: 'rank';
-      /** `similarity[i][j]`: tag similarity of artists i and j, what variety (MMR) pushes apart; 2 decimals. */
+      /** `similarity[i][j]`: tag likeness of i to j, 1 if i has no tags: what variety (MMR) pushes apart; 2 decimals. */
       buckets: { label: string; artists: TraceRanked[]; similarity: number[][] }[];
     }
   | { type: 'lineup'; buckets: { label: string; artists: TraceLineupArtist[] }[] }

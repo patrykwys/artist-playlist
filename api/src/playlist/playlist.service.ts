@@ -270,8 +270,7 @@ function traceBucket(bucket: RankedBucket, explain: Scorer, bridgeSeeds: number)
     }
     return ranked;
   });
-  const vectors = top.map((artist) => explain.vectorOf(artist));
-  const similarity = vectors.map((a) => vectors.map((b) => Math.round(cosine(a, b) * 100) / 100));
+  const similarity = top.map((a) => top.map((b) => Math.round(explain.likeness(a, b) * 100) / 100));
   return { label: bucket.label, artists, similarity };
 }
 
