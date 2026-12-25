@@ -15,15 +15,18 @@ interface Hit<T> {
   isStale: boolean;
 }
 
+/** One request for many keys. It returns a value for each of them: null included, so misses are cached too. */
+type LoadMany<T> = (keys: string[]) => Promise<Map<string, T>>;
+
 /**
  * Caches one kind of API response (say, Last.fm artist tags) in the api_cache table, stale-while-revalidate:
  * a fresh entry is served as is; a stale one is served at once and refreshed in the background (its requests wait
  * behind foreground ones, see RequestQueue); one too old even for that, or none, is loaded while you wait.
  */
 export class CachedLoader<T> {
-  /** Concurrent callers for the same key share one request. */
-  readonly #inFlight = new Map<string, Promise<T>>();
-  /** Background refreshes under way, by full key, so a stale entry is refreshed once however often it is read. */
+  /** Requests under way, by each key they bring: concurrent callers for the same key share one. */
+  readonly #inFlight = new Map<string, Promise<Map<string, T>>>();
+  /** Background refreshes under way, by key, so a stale entry is refreshed once however often it is read. */
   readonly #refreshing = new Map<string, Promise<void>>();
 
   constructor(
@@ -36,41 +39,29 @@ export class CachedLoader<T> {
   ) {}
 
   /** The stored value, fresh or stale; otherwise runs `load`, stores the result (null included) and returns it. */
-  get(key: string, load: () => Promise<T>): Promise<T> {
-    const fullKey = this.#fullKey(key);
-    const hit = this.#find(fullKey);
+  async get(key: string, load: () => Promise<T>): Promise<T> {
+    const loadKey: LoadMany<T> = async () => new Map([[key, await load()]]);
+    const hit = this.#find(key);
     if (hit) {
       if (hit.isStale) {
-        this.#refresh([fullKey], async () => new Map([[fullKey, await load()]]));
+        this.#refresh([key], loadKey);
       }
-      return Promise.resolve(hit.value);
+      return hit.value;
     }
-
-    const pending = this.#inFlight.get(fullKey);
-    if (pending) {
-      return pending;
-    }
-    const loading = load()
-      .then((value) => {
-        this.#save(fullKey, value);
-        return value;
-      })
-      .finally(() => this.#inFlight.delete(fullKey));
-    this.#inFlight.set(fullKey, loading);
-    return loading;
+    const [value] = (await this.#loadMissing([key], loadKey)).values();
+    return value;
   }
 
   /**
-   * `get` for many keys with one batched request: `load` receives only the keys missing from the cache
-   * and returns a value for each of them (null included, so misses are cached too). Stale keys are served and
-   * refreshed with one more batched request in the background.
+   * `get` for many keys with one batched request: `load` receives only the keys missing from the cache. Stale keys
+   * are served and refreshed with one more batched request in the background.
    */
-  async getMany(keys: string[], load: (missing: string[]) => Promise<Map<string, T>>): Promise<Map<string, T>> {
+  async getMany(keys: string[], load: LoadMany<T>): Promise<Map<string, T>> {
     const values = new Map<string, T>();
     const missing: string[] = [];
     const stale: string[] = [];
     for (const key of new Set(keys)) {
-      const hit = this.#find(this.#fullKey(key));
+      const hit = this.#find(key);
       if (hit) {
         values.set(key, hit.value);
         if (hit.isStale) {
@@ -81,22 +72,8 @@ export class CachedLoader<T> {
       }
     }
 
-    if (stale.length > 0) {
-      this.#refresh(
-        stale.map((key) => this.#fullKey(key)),
-        async () => {
-          const loaded = await load(stale);
-          return new Map([...loaded].map(([key, value]) => [this.#fullKey(key), value]));
-        },
-      );
-    }
-    if (missing.length > 0) {
-      for (const [key, value] of await load(missing)) {
-        this.#save(this.#fullKey(key), value);
-        values.set(key, value);
-      }
-    }
-    return values;
+    this.#refresh(stale, load);
+    return missing.length > 0 ? new Map([...values, ...(await this.#loadMissing(missing, load))]) : values;
   }
 
   /** Settles once every background refresh started so far has: for tests. */
@@ -104,18 +81,42 @@ export class CachedLoader<T> {
     await Promise.all(this.#refreshing.values());
   }
 
-  /** Reloads stale entries in the background. A failure only costs the refresh: the stale value stays. */
-  #refresh(fullKeys: string[], load: () => Promise<Map<string, T>>): void {
-    if (fullKeys.some((fullKey) => this.#refreshing.has(fullKey))) {
+  /** Loads and stores `keys` with one request, but for those another caller is loading already: it waits for these. */
+  async #loadMissing(keys: string[], load: LoadMany<T>): Promise<Map<string, T>> {
+    const due = keys.filter((key) => !this.#inFlight.has(key));
+    if (due.length > 0) {
+      const request = load(due)
+        .then((loaded) => {
+          this.#save(loaded);
+          return loaded;
+        })
+        .finally(() => due.forEach((key) => this.#inFlight.delete(key)));
+      due.forEach((key) => this.#inFlight.set(key, request));
+    }
+
+    const requests = new Set(keys.flatMap((key) => this.#inFlight.get(key) ?? []));
+    const loaded = (await Promise.all(requests)).flatMap((values) => [...values]);
+    // Another caller's request brings its other keys too.
+    const wanted = new Set(keys);
+    return new Map(loaded.filter(([key]) => wanted.has(key)));
+  }
+
+  /**
+   * Reloads stale entries in the background, but for those being reloaded already. A failure only costs the
+   * refresh: the stale value stays.
+   */
+  #refresh(stale: string[], load: LoadMany<T>): void {
+    const due = stale.filter((key) => !this.#refreshing.has(key));
+    if (due.length === 0) {
       return;
     }
-    const refreshing = inBackground(load)
-      .then((loaded) => loaded.forEach((value, fullKey) => this.#save(fullKey, value)))
+    const refreshing = inBackground(() => load(due))
+      .then((loaded) => this.#save(loaded))
       .catch((error: unknown) =>
-        this.logger.warn(`Refreshing ${fullKeys.length} stale ${this.namespace} entries failed: ${String(error)}`),
+        this.logger.warn(`Refreshing ${due.length} stale ${this.namespace} entries failed: ${String(error)}`),
       )
-      .finally(() => fullKeys.forEach((fullKey) => this.#refreshing.delete(fullKey)));
-    fullKeys.forEach((fullKey) => this.#refreshing.set(fullKey, refreshing));
+      .finally(() => due.forEach((key) => this.#refreshing.delete(key)));
+    due.forEach((key) => this.#refreshing.set(key, refreshing));
   }
 
   #fullKey(key: string): string {
@@ -123,20 +124,22 @@ export class CachedLoader<T> {
   }
 
   /** Wrapped so a cached null is told apart from a miss. */
-  #find(fullKey: string): Hit<T> | null {
+  #find(key: string): Hit<T> | null {
     const now = new Date().toISOString();
-    const row = this.repository.findUsable(fullKey, now);
+    const row = this.repository.findUsable(this.#fullKey(key), now);
     return row ? { value: JSON.parse(row.value), isStale: row.expires_at <= now } : null;
   }
 
-  #save(fullKey: string, value: T): void {
-    const expiresAt = Date.now() + this.ttlMs * (1 + TTL_JITTER * (2 * this.random() - 1));
-    this.repository.save({
-      key: fullKey,
-      value: JSON.stringify(value),
-      expires_at: new Date(expiresAt).toISOString(),
-      stale_until: new Date(expiresAt + this.staleMs).toISOString(),
-    });
+  #save(values: Map<string, T>): void {
+    for (const [key, value] of values) {
+      const expiresAt = Date.now() + this.ttlMs * (1 + TTL_JITTER * (2 * this.random() - 1));
+      this.repository.save({
+        key: this.#fullKey(key),
+        value: JSON.stringify(value),
+        expires_at: new Date(expiresAt).toISOString(),
+        stale_until: new Date(expiresAt + this.staleMs).toISOString(),
+      });
+    }
   }
 }
 
