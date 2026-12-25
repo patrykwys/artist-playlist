@@ -1,0 +1,179 @@
+<section class="explore">
+  <header class="head">
+    <div>
+      <h2 class="section-title">Explore</h2>
+      <p class="muted intro">
+        Who sounds like whom, from Last.fm listeners: the closer to the middle, the more similar. Colour is an artist's
+        top tag, size their listeners, and a line joins two artists that are similar to each other too.
+      </p>
+    </div>
+    <form class="search" (submit)="submit($event)">
+      <input aria-label="Artist to explore" placeholder="An artist, e.g. Burial" [formField]="searchForm.artist" />
+      <button type="submit" class="button button-primary" [disabled]="searchForm().invalid()">
+        <svg lucideCompass></svg>
+        Explore
+      </button>
+    </form>
+  </header>
+
+  @if (store.error(); as error) {
+    <p class="error">{{ error }}</p>
+  }
+
+  @if (store.trail().length > 1) {
+    <nav class="trail" aria-label="Explored so far">
+      @for (name of store.trail(); track name; let last = $last) {
+        <button
+          type="button"
+          class="trail-step"
+          [attr.aria-current]="last ? 'location' : null"
+          [disabled]="last"
+          (click)="explore(name)"
+        >
+          {{ name }}
+        </button>
+      }
+    </nav>
+  }
+
+  @if (store.layout(); as layout) {
+    @let selected = store.selectedArtist();
+    @let middle = layout.artists[0];
+
+    <div class="map" [attr.aria-busy]="store.isLoading()" [attr.data-loading]="store.isLoading()">
+      <svg class="lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        @for (line of layout.links; track line.key) {
+          <line
+            class="line"
+            [attr.data-kind]="line.kind"
+            [attr.x1]="line.x1"
+            [attr.y1]="line.y1"
+            [attr.x2]="line.x2"
+            [attr.y2]="line.y2"
+          />
+        }
+      </svg>
+      @for (artist of layout.artists; track artist.name) {
+        <div
+          class="spot"
+          animate.enter="spot-in"
+          animate.leave="spot-out"
+          [style.transform]="'translate(' + artist.x + '%, ' + artist.y + '%)'"
+        >
+          <button
+            type="button"
+            class="node"
+            [style.--hue]="artist.hue"
+            [attr.data-middle]="artist.isMiddle"
+            [attr.aria-pressed]="artist.name === selected?.name"
+            [attr.aria-label]="describe(artist)"
+            (click)="store.select(artist.name)"
+          >
+            <app-artist-disc [name]="artist.name" [size]="artist.size" />
+            <span class="node-name" aria-hidden="true">{{ artist.name }}</span>
+          </button>
+        </div>
+      }
+    </div>
+
+    @if (layout.legend.length > 0) {
+      <ul class="legend" aria-label="Top tags on the map">
+        @for (entry of layout.legend; track entry.tag) {
+          <li class="legend-tag" [style.--hue]="entry.hue"><span class="engine-dot"></span>{{ entry.tag }}</li>
+        }
+      </ul>
+    }
+
+    <div class="panel">
+      @if (selected) {
+        <article class="card detail" aria-live="polite">
+          <div class="detail-head" [style.--hue]="selected.hue">
+            <app-artist-disc [name]="selected.name" size="large" />
+            <div>
+              <h3 class="card-title">{{ selected.name }}</h3>
+              <p class="muted meta">
+                {{ listeners(selected) }}
+                @if (selected.match !== null) {
+                  · {{ percent(selected.match) }}% similar to {{ middle.name }}
+                }
+              </p>
+            </div>
+          </div>
+          @if (selected.tags.length > 0) {
+            <ul class="tags" aria-label="Top tags">
+              @for (tag of selected.tags; track tag) {
+                <li class="tag">{{ tag }}</li>
+              }
+            </ul>
+          }
+          <div class="actions">
+            @if (!selected.isMiddle) {
+              <button type="button" class="button button-small button-primary" (click)="explore(selected.name)">
+                <svg lucideCompass></svg>
+                Explore from here
+              </button>
+            }
+            @if (isSeed(selected)) {
+              <span class="in-seeds"><svg lucideCheck></svg> In your seeds</span>
+            } @else {
+              <button
+                type="button"
+                class="button button-small"
+                [disabled]="store.addingSeed() !== null"
+                (click)="store.addSeed(selected.name)"
+              >
+                <svg lucidePlus></svg>
+                {{ store.addingSeed() === selected.name ? 'Adding…' : 'Add as seed' }}
+              </button>
+            }
+          </div>
+          @if (store.seedProblem(); as problem) {
+            <p class="field-error">{{ problem }}</p>
+          }
+          @if (seeds.hasSeeds()) {
+            <a class="to-generate" routerLink="/">
+              Generate with {{ seeds.seeds().length }} {{ seeds.seeds().length === 1 ? 'seed' : 'seeds' }}
+              <svg lucideArrowRight></svg>
+            </a>
+          }
+        </article>
+      }
+
+      <ol class="card neighbours" [attr.aria-label]="'Most similar to ' + middle.name">
+        @for (artist of neighbours(); track artist.name) {
+          <li>
+            <button
+              type="button"
+              class="neighbour"
+              [style.--hue]="artist.hue"
+              [style.--v]="artist.match"
+              [attr.aria-pressed]="artist.name === selected?.name"
+              [attr.aria-label]="describe(artist)"
+              (click)="store.select(artist.name)"
+            >
+              <span class="engine-dot"></span>
+              <span class="neighbour-name">{{ artist.name }}</span>
+              <span class="neighbour-match">{{ percent(artist.match ?? 0) }}%</span>
+            </button>
+          </li>
+        } @empty {
+          <li class="muted">Last.fm lists no similar artists for {{ middle.name }}.</li>
+        }
+      </ol>
+    </div>
+  } @else if (store.isLoading()) {
+    <p class="muted">Asking Last.fm… The first look at an artist takes a few seconds; after that it is quick.</p>
+  } @else {
+    <div class="card start">
+      <p>Type an artist above to see who sounds like them.</p>
+      @if (seedArtists().length > 0) {
+        <p class="muted">Or start from one of your seeds:</p>
+        <div class="starts">
+          @for (name of seedArtists(); track name) {
+            <button type="button" class="button button-small" (click)="explore(name)">{{ name }}</button>
+          }
+        </div>
+      }
+    </div>
+  }
+</section>

@@ -20,6 +20,35 @@ export interface SearchResults {
   genres: GenreSeed[];
 }
 
+/** An artist on the Explore map. */
+export interface MapArtist {
+  /** As Last.fm spells it. */
+  name: string;
+  /** Last.fm listeners; null when the lookup failed. */
+  listeners: number | null;
+  /** The strongest usable Last.fm tags, strongest first; the first one colours the artist on the map. */
+  tags: string[];
+}
+
+export interface MapNeighbour extends MapArtist {
+  /** How similar Last.fm says it is to the artist in the middle, 0 < match ≤ 1. */
+  match: number;
+}
+
+/** Two neighbours that Last.fm also lists as similar to each other. */
+export interface MapLink {
+  from: string;
+  to: string;
+}
+
+/** An artist's similar-artist neighbourhood (GET /api/explore). */
+export interface ArtistNeighbourhood {
+  artist: MapArtist;
+  /** Most similar first. */
+  neighbours: MapNeighbour[];
+  links: MapLink[];
+}
+
 export type MixMode = 'blend' | 'bridge';
 
 /** null on a side = no limit there. */

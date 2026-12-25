@@ -2,6 +2,7 @@ import { HttpClient, HttpEvent, HttpEventType } from '@angular/common/http';
 import { Service, inject } from '@angular/core';
 import { Observable, defer, filter, map } from 'rxjs';
 import {
+  ArtistNeighbourhood,
   EvaluationPlaylist,
   EvaluationRun,
   GenerateRequest,
@@ -28,6 +29,11 @@ export class ApiService {
 
   search(query: string): Observable<SearchResults> {
     return this.#http.get<SearchResults>('/api/search', { params: { q: query } });
+  }
+
+  /** An artist's similar-artist neighbourhood on Last.fm, for the Explore map. 404 when Last.fm doesn't know them. */
+  explore(artist: string): Observable<ArtistNeighbourhood> {
+    return this.#http.get<ArtistNeighbourhood>('/api/explore', { params: { artist } });
   }
 
   /** Genres containing the text, the most listened first: suggestions as you type. */

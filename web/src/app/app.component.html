@@ -42,6 +42,15 @@
         </a>
         <a
           class="nav-link"
+          routerLink="/explore"
+          routerLinkActive
+          #exploreLink="routerLinkActive"
+          [attr.data-active]="exploreLink.isActive"
+        >
+          Explore
+        </a>
+        <a
+          class="nav-link"
           routerLink="/playlists"
           routerLinkActive
           #playlistsLink="routerLinkActive"

@@ -7,6 +7,11 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/generator-page.component').then((m) => m.GeneratorPageComponent),
   },
   {
+    path: 'explore',
+    title: 'Explore · Artist mix',
+    loadComponent: () => import('./pages/explore-page.component').then((m) => m.ExplorePageComponent),
+  },
+  {
     path: 'playlists',
     title: 'My playlists · Artist mix',
     loadComponent: () => import('./pages/playlists-page.component').then((m) => m.PlaylistsPageComponent),
